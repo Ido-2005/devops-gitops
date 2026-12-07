@@ -2,6 +2,9 @@ environment: qa
 
 replicaCount: 1
 
+image:
+  tag: "8"
+
 resources:
   requests:
     cpu: "100m"
