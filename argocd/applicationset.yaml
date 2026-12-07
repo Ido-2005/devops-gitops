@@ -1,0 +1,42 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: aws-monitor-app
+  namespace: argocd
+
+spec:
+  generators:
+    - list:
+        elements:
+          - environment: dev
+          - environment: qa
+          - environment: prd
+
+  template:
+    metadata:
+      name: 'aws-monitor-{{environment}}'
+
+    spec:
+      project: default
+
+      source:
+        repoURL: https://github.com/Ido-2005/devops-gitops.git
+        targetRevision: main
+        path: helm/aws-monitor-app
+
+        helm:
+          releaseName: 'aws-monitor-{{environment}}'
+          valueFiles:
+            - 'values-{{environment}}.yaml'
+
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{environment}}'
+
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+
+        syncOptions:
+          - CreateNamespace=true
