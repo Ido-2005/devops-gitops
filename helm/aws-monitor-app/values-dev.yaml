@@ -9,3 +9,5 @@ resources:
   limits:
     cpu: "300m"
     memory: "256Mi"
+image:
+  tag: "6"
