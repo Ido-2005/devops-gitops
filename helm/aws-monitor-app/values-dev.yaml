@@ -10,4 +10,4 @@ resources:
     cpu: "300m"
     memory: "256Mi"
 image:
-  tag: "10"
+  tag: "11"
