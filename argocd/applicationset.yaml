@@ -6,11 +6,11 @@ metadata:
 
 spec:
   generators:
-    - list:
-        elements:
-          - environment: dev
-          - environment: qa
-          - environment: prd
+    - git:
+        repoURL: https://github.com/Ido-2005/devops-gitops.git
+        revision: main
+        files:
+          - path: environments/*/config.json
 
   template:
     metadata:
