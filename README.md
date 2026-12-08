@@ -29,6 +29,7 @@ The project supports three application environments:
 | Helm | Kubernetes application templating |
 | ArgoCD | GitOps-based Continuous Delivery |
 | YAML | Declarative configuration |
+| JSON | Environment discovery configuration |
 
 ---
 
@@ -76,6 +77,13 @@ devops-gitops/
 |
 |-- argocd/
 |   |-- applicationset.yaml
+|   |-- README.md
+|
+|-- environments/
+|   |-- README.md
+|   |-- dev/config.json
+|   |-- qa/config.json
+|   |-- prd/config.json
 |
 |-- helm/
     |-- aws-monitor-app/
@@ -85,6 +93,7 @@ devops-gitops/
         |-- values-qa.yaml
         |-- values-prd.yaml
         |-- .helmignore
+        |-- README.md
         |
         |-- templates/
             |-- deployment.yaml
@@ -94,6 +103,7 @@ devops-gitops/
 | File | Description |
 |---|---|
 | applicationset.yaml | Generates ArgoCD applications for all environments |
+| environments/*/config.json | Defines environment names for the Git file generator |
 | Chart.yaml | Helm chart metadata |
 | values.yaml | Default application configuration |
 | values-dev.yaml | DEV environment configuration |
@@ -226,11 +236,23 @@ The ApplicationSet configuration is located in:
 argocd/applicationset.yaml
 ```
 
-The ApplicationSet uses a list generator containing three environments:
+The ApplicationSet uses a Git file generator that discovers environment configuration files from the main branch of this repository:
 
-- dev
-- qa
-- prd
+```text
+environments/*/config.json
+```
+
+Each environment has its own JSON file:
+
+| File | Content |
+|---|---|
+| environments/dev/config.json | `{"environment": "dev"}` |
+| environments/qa/config.json | `{"environment": "qa"}` |
+| environments/prd/config.json | `{"environment": "prd"}` |
+
+The generator passes the `environment` parameter to the ApplicationSet template, which determines the application name, Helm release name, values file and destination namespace.
+
+The original list generator was replaced with this Git file generator to support environment discovery directly from Git.
 
 The ApplicationSet automatically generates:
 
@@ -345,9 +367,15 @@ aws-monitor-qa    Synced        Healthy
 
 ---
 
+During the migration from the list generator to the Git file generator, the three Applications and their managed deployments were temporarily deleted and recreated. All three Applications subsequently returned to Synced and Healthy, with the expected replica counts. The exact cause of the temporary deletion was not confirmed. Generator changes should be reviewed carefully because they can affect managed workloads.
+
+---
+
 ## 13. Jenkins Integration
 
 Jenkins automatically updates this repository after successfully building and publishing an application image.
+
+Before building the image, Jenkins runs Python syntax validation and a mock security scan in parallel. The mock scan does not perform actual vulnerability detection.
 
 The pipeline performs the following actions:
 
@@ -637,6 +665,18 @@ Image version 8 was successfully deployed across all three environments.
 
 A subsequent Docker security improvement was automatically deployed to DEV using Jenkins build number 9.
 
+Jenkins build number 11 successfully validated the parallel validation stages, image publication and automated DEV image tag update. After the Git file generator migration, all three applications recovered to Synced and Healthy.
+
+Verified deployment snapshot after the migration:
+
+| Environment | Image Tag | Ready Replicas |
+|---|---:|---:|
+| DEV | 11 | 1/1 |
+| QA | 8 | 1/1 |
+| PRD | 8 | 2/2 |
+
+This is a historical verification snapshot, not a live status report.
+
 All three ArgoCD applications were verified as Synced and Healthy.
 
 The DEV image tag may continue to change as Jenkins processes additional commits.
@@ -682,6 +722,8 @@ The following limitations apply:
 - External secret management is not implemented.
 - High availability is not implemented.
 - The Helm chart is maintained in two repositories.
+- Jenkins updates Helm values in Git; ArgoCD renders the manifests rather than Jenkins publishing rendered manifests.
+- Generator migration caused a temporary workload interruption; its exact cause was not confirmed.
 
 A production implementation would require additional environment isolation, security controls, monitoring, automated testing and deployment approval mechanisms.
 
@@ -712,10 +754,13 @@ https://hub.docker.com/r/ido2005/aws-monitor-app
 - [x] PRD environment configuration
 - [x] ArgoCD installation
 - [x] ApplicationSet configuration
+- [x] Git file generator and environment discovery
+- [x] Post-migration application health verification
 - [x] Automated synchronization
 - [x] Self-healing configuration
 - [x] Automated pruning configuration
 - [x] Jenkins GitOps integration
+- [x] Parallel Jenkins validation stages
 - [x] Automated DEV deployment
 - [x] QA version promotion
 - [x] PRD version promotion
