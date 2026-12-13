@@ -5,16 +5,19 @@ metadata:
   namespace: argocd
 
 spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+
   generators:
     - git:
         repoURL: https://github.com/Ido-2005/devops-gitops.git
         revision: main
         files:
-          - path: environments/*/config.json
+          - path: "systems/*/*/*.yaml"
 
   template:
     metadata:
-      name: 'aws-monitor-{{environment}}'
+      name: 'aws-monitor-{{ index .path.segments 2 }}'
 
     spec:
       project: default
@@ -22,16 +25,13 @@ spec:
       source:
         repoURL: https://github.com/Ido-2005/devops-gitops.git
         targetRevision: main
-        path: helm/aws-monitor-app
-
-        helm:
-          releaseName: 'aws-monitor-{{environment}}'
-          valueFiles:
-            - 'values-{{environment}}.yaml'
+        path: '{{ .path.path }}'
+        directory:
+          include: '{{ .path.filename }}'
 
       destination:
         server: https://kubernetes.default.svc
-        namespace: '{{environment}}'
+        namespace: '{{ index .path.segments 2 }}'
 
       syncPolicy:
         automated:
