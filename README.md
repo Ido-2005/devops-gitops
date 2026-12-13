@@ -370,7 +370,7 @@ Jenkins automatically renders and publishes the DEV manifest after a successful 
 
 ### QA Promotion
 
-After validating a DEV image, render the QA configuration using the corresponding application source revision and QA values. The following PowerShell example assumes the local repositories are arranged as in the project workspace. Run it from the GitOps repository root. Tag 14 is an example, not a completed promotion.
+After validating a DEV image, render the QA configuration using the corresponding application source revision and QA values. The following PowerShell example assumes the local repositories are arranged as in the project workspace. Run it from the GitOps repository root. Tag 14 was successfully used to validate the promotion workflow.
 
 ```powershell
 git pull --ff-only origin main
@@ -408,7 +408,11 @@ git push origin main
 
 ArgoCD automatically synchronizes each environment after its configuration changes. Verify synchronization, pod readiness and application functionality before promoting further.
 
-Version 8 was previously promoted across all three environments using the old GitOps structure. Promotion using the new rendered manifest workflow has not yet been separately demonstrated. There are no automated QA environment tests or formal approval gates.
+Version 8 was previously promoted across all three environments using the old GitOps structure.
+
+The new rendered manifest promotion workflow was successfully validated using image version 14. Both QA and PRD returned HTTP 200 after deployment (one of two PRD pods tested).
+
+There are no automated QA environment tests or formal approval gates.
 
 ---
 
@@ -562,19 +566,36 @@ ArgoCD is now responsible for managing the application deployments.
 
 The automated GitOps workflow was successfully demonstrated, including automatic Jenkins triggering, image creation and publishing, GitOps updates, ArgoCD synchronization, Kubernetes deployment updates and application access.
 
-Image version 8 was previously deployed across all three environments using the original promotion workflow.
+Build 14 successfully executed Python syntax validation, Trivy filesystem scanning and Pytest, published the Docker image and committed rendered DEV manifests to GitOps.
 
-Build 14 successfully ran syntax validation, Trivy filesystem scanning and one Pytest test, published the Docker image, and committed rendered DEV manifests to GitOps. The updated ApplicationSet was applied and all three applications were verified as Synced and Healthy with the new source paths. The DEV ConfigMap was verified and the application was successfully accessed.
+The updated ApplicationSet was successfully applied and all three applications were verified as Synced and Healthy. The DEV ConfigMap and application access were verified.
 
-Verification snapshot after the rendered manifest migration (December 13, 2026):
+Image version 14 was subsequently promoted from DEV to QA and PRD using the new rendered manifest workflow.
 
-| Environment | Deployment Image Tag | ArgoCD Sync | ArgoCD Health |
-|---|---:|---|---|
-| DEV | 14 | Synced | Healthy |
-| QA | 8 | Synced | Healthy |
-| PRD | 8 | Synced | Healthy |
+- QA promotion commit: 043ee25
+- PRD promotion commit: 71df12f
+- QA ready replicas: 1/1
+- PRD ready replicas: 2/2
+- QA HTTP response: 200
+- PRD HTTP response: 200 (one of two pods tested)
 
-This is a historical verification snapshot, not a live status report. The rendered manifests represent the desired deployment versions. DEV may change as Jenkins processes additional commits.
+All three ArgoCD applications were verified as Synced and Healthy after promotion. A hard refresh was requested for QA and PRD to accelerate Git change detection.
+
+Jenkins builds 15 and 16 were subsequently triggered by application documentation changes and completed successfully.
+
+### Latest Verified Deployment Versions
+
+Verification snapshot (December 13, 2026):
+
+| Environment | Deployment Image Tag |
+|---|---:|
+| DEV | 16 |
+| QA | 14 |
+| PRD | 14 |
+
+This demonstrates that Jenkins automatically updates DEV without changing the independently managed QA and PRD versions.
+
+This is a historical verification snapshot, not a live status report. HTTP functionality was verified for version 14, not separately for version 16.
 
 ---
 
@@ -616,7 +637,6 @@ The following limitations apply:
 - High availability is not implemented.
 - Trivy scans the source filesystem, not the built container image.
 - The ApplicationSet naming convention currently assumes one application per environment.
-- Promotion with the rendered manifest workflow has not yet been separately demonstrated.
 - The earlier list-to-JSON generator migration caused a temporary workload interruption; its exact cause was not confirmed.
 
 A production implementation would require additional environment isolation, security controls, monitoring, automated testing and deployment approval mechanisms.
@@ -662,7 +682,7 @@ https://hub.docker.com/r/ido2005/aws-monitor-app
 - [x] Automated DEV deployment
 - [x] QA version promotion (original workflow)
 - [x] PRD version promotion (original workflow)
-- [ ] QA and PRD promotion using the rendered manifest workflow
+- [x] QA and PRD promotion using the rendered manifest workflow
 - [x] Kubernetes deployment verification
 - [x] Application functionality verification
 - [x] GitOps documentation
