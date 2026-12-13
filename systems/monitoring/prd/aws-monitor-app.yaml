@@ -47,7 +47,7 @@ spec:
     spec:
       containers:
         - name: aws-monitor-app
-          image: "ido2005/aws-monitor-app:8"
+          image: "ido2005/aws-monitor-app:14"
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 5001
