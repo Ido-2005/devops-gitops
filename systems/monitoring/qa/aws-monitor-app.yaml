@@ -1,0 +1,65 @@
+﻿---
+# Source: aws-monitor-app/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aws-monitor-qa-config
+  labels:
+    app: aws-monitor-qa
+data:
+  APP_ENV: "qa"
+  AWS_REGION: "eu-north-1"
+---
+# Source: aws-monitor-app/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: aws-monitor-qa-service
+  labels:
+    app: aws-monitor-qa
+spec:
+  type: ClusterIP
+  selector:
+    app: aws-monitor-qa
+  ports:
+    - protocol: TCP
+      port: 5001
+      targetPort: 5001
+---
+# Source: aws-monitor-app/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aws-monitor-qa
+  labels:
+    app: aws-monitor-qa
+    environment: "qa"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: aws-monitor-qa
+  template:
+    metadata:
+      labels:
+        app: aws-monitor-qa
+        environment: "qa"
+    spec:
+      containers:
+        - name: aws-monitor-app
+          image: "ido2005/aws-monitor-app:8"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5001
+          envFrom:
+            - configMapRef:
+                name: aws-monitor-qa-config
+            - secretRef:
+                name: aws-credentials
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi

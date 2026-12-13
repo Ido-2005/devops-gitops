@@ -1,0 +1,65 @@
+﻿---
+# Source: aws-monitor-app/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aws-monitor-dev-config
+  labels:
+    app: aws-monitor-dev
+data:
+  APP_ENV: "dev"
+  AWS_REGION: "eu-north-1"
+---
+# Source: aws-monitor-app/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: aws-monitor-dev-service
+  labels:
+    app: aws-monitor-dev
+spec:
+  type: ClusterIP
+  selector:
+    app: aws-monitor-dev
+  ports:
+    - protocol: TCP
+      port: 5001
+      targetPort: 5001
+---
+# Source: aws-monitor-app/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aws-monitor-dev
+  labels:
+    app: aws-monitor-dev
+    environment: "dev"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: aws-monitor-dev
+  template:
+    metadata:
+      labels:
+        app: aws-monitor-dev
+        environment: "dev"
+    spec:
+      containers:
+        - name: aws-monitor-app
+          image: "ido2005/aws-monitor-app:13"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5001
+          envFrom:
+            - configMapRef:
+                name: aws-monitor-dev-config
+            - secretRef:
+                name: aws-credentials
+          resources:
+            limits:
+              cpu: 300m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi

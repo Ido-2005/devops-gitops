@@ -1,0 +1,65 @@
+﻿---
+# Source: aws-monitor-app/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aws-monitor-prd-config
+  labels:
+    app: aws-monitor-prd
+data:
+  APP_ENV: "prd"
+  AWS_REGION: "eu-north-1"
+---
+# Source: aws-monitor-app/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: aws-monitor-prd-service
+  labels:
+    app: aws-monitor-prd
+spec:
+  type: ClusterIP
+  selector:
+    app: aws-monitor-prd
+  ports:
+    - protocol: TCP
+      port: 5001
+      targetPort: 5001
+---
+# Source: aws-monitor-app/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aws-monitor-prd
+  labels:
+    app: aws-monitor-prd
+    environment: "prd"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: aws-monitor-prd
+  template:
+    metadata:
+      labels:
+        app: aws-monitor-prd
+        environment: "prd"
+    spec:
+      containers:
+        - name: aws-monitor-app
+          image: "ido2005/aws-monitor-app:8"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5001
+          envFrom:
+            - configMapRef:
+                name: aws-monitor-prd-config
+            - secretRef:
+                name: aws-credentials
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 200m
+              memory: 256Mi
