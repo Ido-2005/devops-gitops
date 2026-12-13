@@ -15,24 +15,53 @@ Kubernetes environments.
 ## Git File Generator
 
 The ApplicationSet uses a Git File Generator to discover
-environment configuration files matching the following path:
+rendered Kubernetes manifests matching the following path:
 
 ```text
-environments/*/config.json
+systems/*/*/*.yaml
 ```
 
-Each configuration file defines an environment name.
+The repository follows the structure:
 
-The generator automatically creates the following applications:
+```text
+systems/<department>/<environment>/<application>.yaml
+```
 
-| Application | Namespace |
-|---|---|
-| aws-monitor-dev | dev |
-| aws-monitor-qa | qa |
-| aws-monitor-prd | prd |
+The ApplicationSet uses Go templates to extract information
+from the discovered file paths and dynamically generate
+ArgoCD applications.
 
-Each application references the shared Helm chart and its
-corresponding environment-specific values file.
+| Application | Namespace | Source Path |
+|---|---|---|
+| aws-monitor-dev | dev | systems/monitoring/dev |
+| aws-monitor-qa | qa | systems/monitoring/qa |
+| aws-monitor-prd | prd | systems/monitoring/prd |
+
+Each application references its corresponding rendered
+Kubernetes manifest.
+
+The Helm chart is maintained in the application repository.
+Jenkins uses Helm to generate the DEV manifest and publishes
+it to the GitOps repository.
+
+ArgoCD consumes the rendered manifests directly instead of
+rendering a Helm chart.
+
+## Managed Kubernetes Resources
+
+Each environment contains:
+
+- Deployment
+- Service
+- ConfigMap
+
+The Deployment also references an existing Kubernetes Secret
+named aws-credentials.
+
+The ConfigMap provides non-sensitive application configuration:
+
+- APP_ENV
+- AWS_REGION
 
 ## Synchronization Policy
 
@@ -67,6 +96,12 @@ sudo k3s kubectl get applicationsets -n argocd
 sudo k3s kubectl get applications -n argocd
 ```
 
+Verify the application source paths:
+
+```bash
+sudo k3s kubectl get applications -n argocd -o custom-columns='NAME:.metadata.name,SOURCE:.spec.source.path,SYNC:.status.sync.status,HEALTH:.status.health.status'
+```
+
 All three applications are expected to report:
 
 - Sync Status: Synced
@@ -74,25 +109,39 @@ All three applications are expected to report:
 
 ## Generator Migration
 
-The original ApplicationSet used a List Generator.
+The ApplicationSet evolved through three configurations:
 
-It was subsequently migrated to a Git File Generator.
+1. List Generator.
+2. Git File Generator using JSON environment configuration files.
+3. Git File Generator using rendered Kubernetes manifests.
 
-During the migration, the generated applications and their
+During the initial migration from the List Generator to
+the Git File Generator, the generated applications and their
 managed deployments were temporarily deleted and recreated.
-
-All three applications subsequently returned to a Synced
-and Healthy state.
 
 The exact cause of the temporary deletion was not confirmed.
 
-Future generator migrations should be carefully planned to
-avoid unnecessary application downtime.
+During the latest migration, the existing application names
+were preserved to reduce the risk of unnecessary resource
+deletion and recreation.
+
+The updated configuration was validated using a server-side
+dry run before being applied.
+
+Following the migration, all three applications were verified
+as Synced and Healthy, using the new source paths.
+
+DEV was successfully deployed with image version 14,
+and application functionality was verified.
 
 ## Security
 
 AWS credential values are not stored in the ApplicationSet
 or the GitOps repository.
+
+Sensitive credentials are managed through Kubernetes Secrets.
+
+Non-sensitive configuration is managed through ConfigMaps.
 
 ArgoCD management access is provided through an SSH tunnel.
 

@@ -29,7 +29,8 @@ The project supports three application environments:
 | Helm | Kubernetes application templating |
 | ArgoCD | GitOps-based Continuous Delivery |
 | YAML | Declarative configuration |
-| JSON | Environment discovery configuration |
+| Trivy | Filesystem vulnerability and secret scanning |
+| Pytest | Automated application testing |
 
 ---
 
@@ -46,7 +47,7 @@ Application Repository
          |                      |
          v                      v
      Docker Hub          GitOps Repository
-     Docker Image        Updated Image Tag
+     Docker Image        Rendered DEV YAML
                                 |
                                 v
                              ArgoCD
@@ -62,7 +63,7 @@ Application Repository
 
 Jenkins builds and publishes Docker images to Docker Hub.
 
-After a successful build, Jenkins updates the DEV environment configuration in this repository.
+After validation, image creation and publication, Jenkins renders the DEV manifests using Helm from the application repository and commits them to this repository.
 
 ArgoCD detects the configuration change and automatically deploys the new image version to Kubernetes.
 
@@ -72,45 +73,25 @@ ArgoCD detects the configuration change and automatically deploys the new image 
 
 ```text
 devops-gitops/
-|
 |-- README.md
-|
 |-- argocd/
 |   |-- applicationset.yaml
 |   |-- README.md
-|
-|-- environments/
-|   |-- README.md
-|   |-- dev/config.json
-|   |-- qa/config.json
-|   |-- prd/config.json
-|
-|-- helm/
-    |-- aws-monitor-app/
-        |-- Chart.yaml
-        |-- values.yaml
-        |-- values-dev.yaml
-        |-- values-qa.yaml
-        |-- values-prd.yaml
-        |-- .helmignore
-        |-- README.md
-        |
-        |-- templates/
-            |-- deployment.yaml
-            |-- service.yaml
+|-- systems/
+    |-- monitoring/
+        |-- dev/aws-monitor-app.yaml
+        |-- qa/aws-monitor-app.yaml
+        |-- prd/aws-monitor-app.yaml
 ```
 
 | File | Description |
 |---|---|
-| applicationset.yaml | Generates ArgoCD applications for all environments |
-| environments/*/config.json | Defines environment names for the Git file generator |
-| Chart.yaml | Helm chart metadata |
-| values.yaml | Default application configuration |
-| values-dev.yaml | DEV environment configuration |
-| values-qa.yaml | QA environment configuration |
-| values-prd.yaml | PRD environment configuration |
-| deployment.yaml | Reusable Kubernetes Deployment template |
-| service.yaml | Reusable Kubernetes Service template |
+| argocd/applicationset.yaml | Generates ArgoCD applications for all environments |
+| systems/monitoring/dev/aws-monitor-app.yaml | Rendered DEV manifests, automatically updated by Jenkins |
+| systems/monitoring/qa/aws-monitor-app.yaml | Rendered QA manifests |
+| systems/monitoring/prd/aws-monitor-app.yaml | Rendered PRD manifests |
+
+The structure follows `systems/<department>/<environment>/<application>.yaml`. Each manifest file contains a ConfigMap, Service and Deployment. The Helm chart is maintained only in the application repository.
 
 ---
 
@@ -145,7 +126,8 @@ Each environment has its own:
 - Kubernetes Deployment
 - Kubernetes Service
 - Kubernetes Secret
-- Helm values file
+- Kubernetes ConfigMap
+- Environment-specific Helm values file in the application repository
 - Application image version
 - CPU and memory configuration
 
@@ -171,102 +153,59 @@ Because the cluster contains only one node, these replicas do not provide node-l
 
 ## 8. Helm Chart
 
-The Helm chart is located in:
+The single source of Helm templates is the application repository (`containerized-app`), under `helm/aws-monitor-app/`. The chart generates ConfigMap, Deployment and Service resources using default and environment-specific values.
 
-```text
-helm/aws-monitor-app/
-```
-
-The chart generates the Kubernetes Deployment and Service resources.
-
-The following parameters are configurable:
-
-- Application image repository
-- Application image tag
-- Replica count
-- Container port
-- Service port
-- Service type
-- Environment name
-- Existing Kubernetes Secret
-- CPU requests and limits
-- Memory requests and limits
+Configurable parameters include image repository and tag, replicas, ports, Service type, environment name, AWS region, existing Secret name, and CPU and memory requests and limits.
 
 The application uses port 5001 and a ClusterIP Service.
 
 ### Helm Validation
 
-Validate the DEV configuration:
+Run these commands from the application repository root:
 
 ```bash
 helm lint ./helm/aws-monitor-app -f ./helm/aws-monitor-app/values-dev.yaml
-```
-
-Validate the QA configuration:
-
-```bash
 helm lint ./helm/aws-monitor-app -f ./helm/aws-monitor-app/values-qa.yaml
-```
-
-Validate the PRD configuration:
-
-```bash
 helm lint ./helm/aws-monitor-app -f ./helm/aws-monitor-app/values-prd.yaml
 ```
 
-Render the DEV Kubernetes manifests:
+Render the DEV manifests locally (example tag 14):
 
 ```bash
-helm template aws-monitor-dev ./helm/aws-monitor-app -f ./helm/aws-monitor-app/values-dev.yaml
+helm template aws-monitor-dev ./helm/aws-monitor-app -f ./helm/aws-monitor-app/values-dev.yaml --set-string image.tag=14
 ```
 
-The Helm chart in this repository is the deployment source used by ArgoCD.
+`helm template` renders YAML without installing resources into Kubernetes. Jenkins publishes the rendered DEV YAML to GitOps. ArgoCD reads the resulting manifests directly rather than rendering a Helm chart.
 
-The application repository also contains a copy of the Helm chart for development and documentation purposes.
+### ConfigMap
 
-Future template changes must be synchronized between the repositories when necessary.
+Each environment has a ConfigMap named `aws-monitor-<environment>-config`. It provides `APP_ENV` and `AWS_REGION` through the Deployment's `envFrom` configuration. The AWS region is `eu-north-1`. Sensitive AWS credentials remain in a separate Secret.
+
+Image 14 reads `AWS_REGION` from the environment, with `eu-north-1` as a fallback. The older image 8 still uses the hardcoded region. ConfigMap environment variable changes require new pods to take effect.
 
 ---
 
 ## 9. ArgoCD ApplicationSet
 
-The ApplicationSet configuration is located in:
+The ApplicationSet configuration is located in `argocd/applicationset.yaml`.
+
+The Git file generator discovers rendered YAML files from the main branch:
 
 ```text
-argocd/applicationset.yaml
+systems/*/*/*.yaml
 ```
 
-The ApplicationSet uses a Git file generator that discovers environment configuration files from the main branch of this repository:
+Go templating is enabled. The template uses the file path to determine the application name, source directory, included filename and destination namespace.
 
-```text
-environments/*/config.json
-```
+| Application | Source directory | Namespace |
+|---|---|---|
+| aws-monitor-dev | systems/monitoring/dev | dev |
+| aws-monitor-qa | systems/monitoring/qa | qa |
+| aws-monitor-prd | systems/monitoring/prd | prd |
 
-Each environment has its own JSON file:
+Each application includes `aws-monitor-app.yaml` from its source directory and targets the local Kubernetes cluster. The existing application names were retained during migration to avoid unnecessary replacement.
 
-| File | Content |
-|---|---|
-| environments/dev/config.json | `{"environment": "dev"}` |
-| environments/qa/config.json | `{"environment": "qa"}` |
-| environments/prd/config.json | `{"environment": "prd"}` |
-
-The generator passes the `environment` parameter to the ApplicationSet template, which determines the application name, Helm release name, values file and destination namespace.
-
-The original list generator was replaced with this Git file generator to support environment discovery directly from Git.
-
-The ApplicationSet automatically generates:
-
-- aws-monitor-dev
-- aws-monitor-qa
-- aws-monitor-prd
-
-Each generated application references:
-
-- This GitOps repository.
-- The main branch.
-- The shared Helm chart.
-- Its environment-specific values file.
-- Its destination Kubernetes namespace.
+The current naming template assumes one application per environment. Supporting multiple applications per environment would require unique names that also incorporate the application identity.
 
 ---
 
@@ -369,54 +308,40 @@ aws-monitor-qa    Synced        Healthy
 
 During the migration from the list generator to the Git file generator, the three Applications and their managed deployments were temporarily deleted and recreated. All three Applications subsequently returned to Synced and Healthy, with the expected replica counts. The exact cause of the temporary deletion was not confirmed. Generator changes should be reviewed carefully because they can affect managed workloads.
 
+The subsequent migration from JSON discovery and Helm sources to rendered YAML discovery retained the existing application names. All three applications were verified as Synced and Healthy with the new source paths, and DEV application access was verified.
+
 ---
 
 ## 13. Jenkins Integration
 
-Jenkins automatically updates this repository after successfully building and publishing an application image.
-
-Before building the image, Jenkins runs Python syntax validation and a mock security scan in parallel. The mock scan does not perform actual vulnerability detection.
+Jenkins automatically updates this repository after successfully validating, building and publishing an application image.
 
 The pipeline performs the following actions:
 
-1. Builds the Docker image.
-2. Tags the image using the Jenkins build number.
-3. Pushes the image to Docker Hub.
-4. Clones the GitOps repository.
-5. Updates the DEV environment image tag.
-6. Commits the configuration change.
-7. Pushes the change to the main branch.
+1. Checks out the application repository.
+2. Runs Python syntax validation, Trivy filesystem scanning (HIGH and CRITICAL severity), and Pytest in parallel. The test uses Moto to mock AWS services.
+3. Builds the Docker image and tags it with the Jenkins build number and `latest`.
+4. Pushes both tags to Docker Hub.
+5. Clones the GitOps repository.
+6. Runs `helm template` using the chart and DEV values from the application repository, overriding the image tag with the build number.
+7. Writes the rendered YAML to `systems/monitoring/dev/aws-monitor-app.yaml`.
+8. Commits and pushes the configuration change to main if the file changed.
 
-The automatically updated file is:
-
-```text
-helm/aws-monitor-app/values-dev.yaml
-```
-
-Example configuration:
+Example Deployment image reference:
 
 ```yaml
-image:
-  tag: "8"
+image: "ido2005/aws-monitor-app:14"
 ```
 
 Example automated commit message:
 
 ```text
-Deploy image 8 to DEV
+Deploy image 14 to DEV
 ```
 
-Jenkins authenticates to GitHub using a fine-grained Personal Access Token stored in Jenkins Credentials.
+Jenkins authenticates to GitHub using a fine-grained Personal Access Token stored in Jenkins Credentials under `github-gitops-credentials`. The token is restricted to this repository and has the permissions required to update its contents. Authentication tokens are not stored in Git.
 
-Credential identifier:
-
-```text
-github-gitops-credentials
-```
-
-The token is restricted to this repository and has the permissions required to update its contents.
-
-Authentication tokens are not stored in this repository.
+Build 14 completed successfully, including Trivy, Pytest and the rendered manifest update (GitOps commit `e77a597`). Trivy reported zero vulnerability findings for the scanned requirements file at the configured severity levels. This is not a full container image scan.
 
 ---
 
@@ -441,61 +366,49 @@ PRD
 
 ### DEV Deployment
 
-Jenkins automatically updates the DEV image tag after a successful pipeline execution.
+Jenkins automatically renders and publishes the DEV manifest after a successful pipeline execution.
 
 ### QA Promotion
 
-To promote a version to QA, update:
+After validating a DEV image, render the QA configuration using the corresponding application source revision and QA values. The following PowerShell example assumes the local repositories are arranged as in the project workspace. Run it from the GitOps repository root. Tag 14 is an example, not a completed promotion.
 
-```text
-helm/aws-monitor-app/values-qa.yaml
-```
-
-Example:
-
-```yaml
-image:
-  tag: "8"
-```
-
-Commit and push the configuration:
-
-```bash
+```powershell
 git pull --ff-only origin main
-git add helm/aws-monitor-app/values-qa.yaml
-git commit -m "Promote image version 8 to QA"
+$chart = "../DOCKER/containerized-app/helm/aws-monitor-app"
+helm template aws-monitor-qa $chart -f "$chart/values-qa.yaml" --set-string image.tag=14 | Set-Content -Encoding utf8 systems/monitoring/qa/aws-monitor-app.yaml
+```
+
+Check that Helm succeeded (`$LASTEXITCODE` is 0), then review the generated changes before committing:
+
+```powershell
+git diff -- systems/monitoring/qa/aws-monitor-app.yaml
+git add systems/monitoring/qa/aws-monitor-app.yaml
+git commit -m "Promote image version 14 to QA"
 git push origin main
 ```
 
 ### PRD Promotion
 
-To promote a version to PRD, update:
+After verifying QA, repeat the process using the same validated image tag and PRD values:
 
-```text
-helm/aws-monitor-app/values-prd.yaml
-```
-
-Example:
-
-```yaml
-image:
-  tag: "8"
-```
-
-Commit and push the configuration:
-
-```bash
+```powershell
 git pull --ff-only origin main
-git add helm/aws-monitor-app/values-prd.yaml
-git commit -m "Promote image version 8 to PRD"
+$chart = "../DOCKER/containerized-app/helm/aws-monitor-app"
+helm template aws-monitor-prd $chart -f "$chart/values-prd.yaml" --set-string image.tag=14 | Set-Content -Encoding utf8 systems/monitoring/prd/aws-monitor-app.yaml
+```
+
+Check Helm's exit code and review the diff before committing:
+
+```powershell
+git diff -- systems/monitoring/prd/aws-monitor-app.yaml
+git add systems/monitoring/prd/aws-monitor-app.yaml
+git commit -m "Promote image version 14 to PRD"
 git push origin main
 ```
 
-ArgoCD automatically synchronizes each environment after its configuration changes.
+ArgoCD automatically synchronizes each environment after its configuration changes. Verify synchronization, pod readiness and application functionality before promoting further.
 
-The version promotion workflow was successfully demonstrated using image version 8.
-
-Version promotion is manual and does not include automated QA tests or formal approval gates.
+Version 8 was previously promoted across all three environments using the old GitOps structure. Promotion using the new rendered manifest workflow has not yet been separately demonstrated. There are no automated QA environment tests or formal approval gates.
 
 ---
 
@@ -514,7 +427,7 @@ The secret provides the following environment variables:
 - AWS_ACCESS_KEY_ID
 - AWS_SECRET_ACCESS_KEY
 
-The Helm Deployment template references the existing secret.
+The Helm Deployment template and rendered Deployment manifests reference the existing Secret through `envFrom`.
 
 The secret values are not included in the Helm chart or stored in Git.
 
@@ -629,9 +542,9 @@ The application displays:
 
 ## 19. Deployment Rollback Strategy
 
-Application versions are controlled through environment-specific Helm values files.
+Application versions are controlled through the rendered environment-specific manifests stored in Git.
 
-To roll back an environment, update its image tag to a previously validated version and commit the change to Git.
+To roll back an environment, restore a previously validated manifest from Git history or regenerate it using the appropriate chart revision, environment values and image tag. Review and commit the change to Git.
 
 ArgoCD will reconcile the environment with the updated configuration.
 
@@ -647,41 +560,21 @@ ArgoCD is now responsible for managing the application deployments.
 
 ## 20. End-to-End Validation
 
-The automated GitOps workflow was successfully demonstrated.
+The automated GitOps workflow was successfully demonstrated, including automatic Jenkins triggering, image creation and publishing, GitOps updates, ArgoCD synchronization, Kubernetes deployment updates and application access.
 
-The validation included:
+Image version 8 was previously deployed across all three environments using the original promotion workflow.
 
-- Automatic Jenkins pipeline triggering.
-- Docker image creation.
-- Docker Hub image publishing.
-- Automated GitOps repository updates.
-- Automatic ArgoCD synchronization.
-- Kubernetes deployment updates.
-- Successful application access.
-- Version promotion from DEV to QA.
-- Version promotion from QA to PRD.
+Build 14 successfully ran syntax validation, Trivy filesystem scanning and one Pytest test, published the Docker image, and committed rendered DEV manifests to GitOps. The updated ApplicationSet was applied and all three applications were verified as Synced and Healthy with the new source paths. The DEV ConfigMap was verified and the application was successfully accessed.
 
-Image version 8 was successfully deployed across all three environments.
+Verification snapshot after the rendered manifest migration (December 13, 2026):
 
-A subsequent Docker security improvement was automatically deployed to DEV using Jenkins build number 9.
+| Environment | Deployment Image Tag | ArgoCD Sync | ArgoCD Health |
+|---|---:|---|---|
+| DEV | 14 | Synced | Healthy |
+| QA | 8 | Synced | Healthy |
+| PRD | 8 | Synced | Healthy |
 
-Jenkins build number 11 successfully validated the parallel validation stages, image publication and automated DEV image tag update. After the Git file generator migration, all three applications recovered to Synced and Healthy.
-
-Verified deployment snapshot after the migration:
-
-| Environment | Image Tag | Ready Replicas |
-|---|---:|---:|
-| DEV | 11 | 1/1 |
-| QA | 8 | 1/1 |
-| PRD | 8 | 2/2 |
-
-This is a historical verification snapshot, not a live status report.
-
-All three ArgoCD applications were verified as Synced and Healthy.
-
-The DEV image tag may continue to change as Jenkins processes additional commits.
-
-The environment-specific values files represent the current desired deployment versions.
+This is a historical verification snapshot, not a live status report. The rendered manifests represent the desired deployment versions. DEV may change as Jenkins processes additional commits.
 
 ---
 
@@ -716,14 +609,15 @@ The following limitations apply:
 - The cluster contains one node.
 - Jenkins and Kubernetes share the same EC2 instance.
 - QA and PRD promotion is performed manually.
-- Automated QA tests are not implemented.
+- Automated tests against the deployed QA environment are not implemented; CI includes one mocked application test.
 - Formal production approval gates are not implemented.
 - The same read-only AWS identity is used across all environments.
 - External secret management is not implemented.
 - High availability is not implemented.
-- The Helm chart is maintained in two repositories.
-- Jenkins updates Helm values in Git; ArgoCD renders the manifests rather than Jenkins publishing rendered manifests.
-- Generator migration caused a temporary workload interruption; its exact cause was not confirmed.
+- Trivy scans the source filesystem, not the built container image.
+- The ApplicationSet naming convention currently assumes one application per environment.
+- Promotion with the rendered manifest workflow has not yet been separately demonstrated.
+- The earlier list-to-JSON generator migration caused a temporary workload interruption; its exact cause was not confirmed.
 
 A production implementation would require additional environment isolation, security controls, monitoring, automated testing and deployment approval mechanisms.
 
@@ -761,9 +655,14 @@ https://hub.docker.com/r/ido2005/aws-monitor-app
 - [x] Automated pruning configuration
 - [x] Jenkins GitOps integration
 - [x] Parallel Jenkins validation stages
+- [x] Trivy filesystem scan
+- [x] Pytest application test
+- [x] ConfigMap integration
+- [x] Jenkins-rendered manifests and updated ApplicationSet
 - [x] Automated DEV deployment
-- [x] QA version promotion
-- [x] PRD version promotion
+- [x] QA version promotion (original workflow)
+- [x] PRD version promotion (original workflow)
+- [ ] QA and PRD promotion using the rendered manifest workflow
 - [x] Kubernetes deployment verification
 - [x] Application functionality verification
 - [x] GitOps documentation
